@@ -1,0 +1,482 @@
+"use client";
+
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+
+type Meetup = {
+  id: string;
+  title: string;
+  category: string;
+  schedule: string;
+  place: string;
+  description: string;
+  supplies: string[];
+};
+
+const MEETUPS: Meetup[] = [
+  {
+    id: "meetup-run-01",
+    title: "주말 러닝 모임",
+    category: "운동",
+    schedule: "토요일 09:00",
+    place: "시민공원 정문",
+    description: "함께 30분 동안 가볍게 달리는 모임",
+    supplies: ["운동화", "물"],
+  },
+  {
+    id: "meetup-web-02",
+    title: "웹 개발 스터디",
+    category: "스터디",
+    schedule: "일요일 14:00",
+    place: "학습실 201호",
+    description: "공부한 내용을 공유하고 함께 실습하는 모임",
+    supplies: ["노트북", "충전기"],
+  },
+  {
+    id: "meetup-book-03",
+    title: "책 읽는 저녁",
+    category: "취미",
+    schedule: "금요일 19:00",
+    place: "작은도서관",
+    description: "읽고 있는 책을 소개하고 이야기하는 모임",
+    supplies: ["읽고 있는 책"],
+  },
+];
+
+const ALL = "전체";
+const FILTERS = [ALL, "운동", "스터디", "취미"] as const;
+type Filter = (typeof FILTERS)[number];
+
+// 분류별 강조 색상을 CSS 클래스 이름으로 연결한다.
+const CATEGORY_CLASS: Record<string, string> = {
+  운동: "exercise",
+  스터디: "study",
+  취미: "hobby",
+};
+
+function filterMeetups(filter: Filter) {
+  return filter === ALL
+    ? MEETUPS
+    : MEETUPS.filter((meetup) => meetup.category === filter);
+}
+
+/* ===== 검색 (초성 포함) ===== */
+
+const CHOSEONG = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
+const JONGSEONG = [
+  "", "ㄱ", "ㄲ", "ㄳ", "ㄴ", "ㄵ", "ㄶ", "ㄷ", "ㄹ", "ㄺ", "ㄻ", "ㄼ", "ㄽ", "ㄾ",
+  "ㄿ", "ㅀ", "ㅁ", "ㅂ", "ㅄ", "ㅅ", "ㅆ", "ㅇ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ",
+];
+// 겹받침을 앞·뒤 자음으로 나눈다 (예: 읽 → 일 + ㄱ).
+const JONGSEONG_SPLIT: Record<string, [string, string]> = {
+  ㄳ: ["ㄱ", "ㅅ"], ㄵ: ["ㄴ", "ㅈ"], ㄶ: ["ㄴ", "ㅎ"], ㄺ: ["ㄹ", "ㄱ"],
+  ㄻ: ["ㄹ", "ㅁ"], ㄼ: ["ㄹ", "ㅂ"], ㄽ: ["ㄹ", "ㅅ"], ㄾ: ["ㄹ", "ㅌ"],
+  ㄿ: ["ㄹ", "ㅍ"], ㅀ: ["ㄹ", "ㅎ"], ㅄ: ["ㅂ", "ㅅ"],
+};
+// 겹모음의 첫 모음 (중성 번호 기준): ㅘㅙㅚ → ㅗ, ㅝㅞㅟ → ㅜ, ㅢ → ㅡ
+const JUNGSEONG_BASE: Record<number, number> = {
+  9: 8, 10: 8, 11: 8, 14: 13, 15: 13, 16: 13, 19: 18,
+};
+const HANGUL_START = 0xac00;
+const HANGUL_END = 0xd7a3;
+
+// 완성형 한글 한 글자를 초성·중성·종성으로 나눈다. 한글이 아니면 null.
+function decompose(char: string | undefined) {
+  if (!char) return null;
+  const code = char.charCodeAt(0);
+  if (code < HANGUL_START || code > HANGUL_END) return null;
+  const index = code - HANGUL_START;
+  return {
+    cho: CHOSEONG[Math.floor(index / 588)],
+    jung: Math.floor((index % 588) / 28),
+    jong: JONGSEONG[index % 28],
+  };
+}
+
+// 검색어 한 글자가 대상 한 글자와 맞는지 확인한다.
+// 검색어 글자가 자음(예: ㅈ)이면 대상 글자의 초성(예: 주 → ㅈ)과 비교한다.
+function charMatches(queryChar: string, targetChar: string) {
+  if (queryChar === targetChar) return true;
+  return (
+    CHOSEONG.includes(queryChar) && decompose(targetChar)?.cho === queryChar
+  );
+}
+
+// 검색어의 마지막 글자는 아직 한글을 조합하는 중일 수 있다.
+// 예: "러닝"을 치는 동안 값은 러 → 런 → 러니 → 러닝 으로 바뀌므로
+//     "러니"(니 ⊂ 닝)와 "런"(받침 ㄴ이 다음 글자 닝의 초성이 됨)도 맞는 것으로 본다.
+function lastCharMatches(queryChar: string, target: string[], index: number) {
+  if (charMatches(queryChar, target[index])) return true;
+  const q = decompose(queryChar);
+  const t = decompose(target[index]);
+  if (!q || !t || q.cho !== t.cho) return false;
+  // 겹모음을 치는 중: 우 → 웨(웹)
+  if (q.jong === "" && JUNGSEONG_BASE[t.jung] === q.jung) return true;
+  if (q.jung !== t.jung) return false;
+  if (q.jong === "") return true; // 마 → 말, 니 → 닝
+  if (JONGSEONG_SPLIT[t.jong]?.[0] === q.jong) return true; // 일 → 읽
+  const next = decompose(target[index + 1]);
+  if (!next) return false;
+  if (t.jong === "") return next.cho === q.jong; // 런 → 러 + 닝
+  const split = JONGSEONG_SPLIT[q.jong];
+  return !!split && t.jong === split[0] && next.cho === split[1]; // 읽 → 일 + 거
+}
+
+// 대상 문자열 안에 검색어가 연속해서 들어 있는지 확인한다.
+function textMatches(text: string, query: string) {
+  const target = [...text.toLowerCase()];
+  const q = [...query.toLowerCase()];
+  if (q.length === 0) return true;
+  const last = q.length - 1;
+  for (let start = 0; start + q.length <= target.length; start++) {
+    if (
+      q.slice(0, last).every((ch, i) => charMatches(ch, target[start + i])) &&
+      lastCharMatches(q[last], target, start + last)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// 원본 MEETUPS는 바꾸지 않고, 분류와 검색어를 모두 만족하는 모임만 새 배열로 계산한다.
+function searchMeetups(filter: Filter, query: string) {
+  return filterMeetups(filter).filter(
+    (meetup) =>
+      textMatches(meetup.title, query) || textMatches(meetup.category, query),
+  );
+}
+
+export default function Home() {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [filter, setFilter] = useState<Filter>(ALL);
+  const [query, setQuery] = useState("");
+  // typing: 검색어 입력 중(추천 목록만 표시) / done: 검색을 마침(결과 카드 표시)
+  const [searchMode, setSearchMode] = useState<"typing" | "done">("done");
+  // 추천 목록에서 클릭한 모임 (그 모임 하나만 결과로 보여 준다)
+  const [pickedId, setPickedId] = useState<string | null>(null);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const detailHeadingRef = useRef<HTMLHeadingElement>(null);
+
+  const trimmedQuery = query.trim(); // 앞뒤 공백은 무시
+  const isSearching = trimmedQuery !== "";
+  const isTyping = isSearching && searchMode === "typing";
+
+  const suggestions = isSearching ? searchMeetups(filter, trimmedQuery) : [];
+
+  // 화면에 보일 모임: 검색어가 없으면 현재 분류 전체, 검색을 마쳤으면 검색 결과
+  let visibleMeetups: Meetup[];
+  if (!isSearching) {
+    visibleMeetups = filterMeetups(filter);
+  } else if (isTyping) {
+    visibleMeetups = []; // 입력 중에는 카드와 상세를 모두 숨긴다
+  } else if (pickedId) {
+    visibleMeetups = suggestions.filter((meetup) => meetup.id === pickedId);
+  } else {
+    visibleMeetups = suggestions;
+  }
+
+  // 상세는 화면에 보이는 모임 중에서만 찾아, 숨겨진 모임의 상세가 남지 않게 한다.
+  const selected =
+    visibleMeetups.find((meetup) => meetup.id === selectedId) ?? null;
+
+  // 분류·검색 결과가 바뀌어 하이라이트할 카드 색을 정한다.
+  const highlightCategory = filter !== ALL || (isSearching && !isTyping);
+
+  function handleFilterChange(next: Filter) {
+    setFilter(next);
+    setPickedId(null);
+    setActiveIndex(-1);
+    // 분류를 바꿨을 때 보고 있던 모임이 목록에서 사라지면 상세도 닫는다.
+    const nextVisible = isSearching
+      ? searchMeetups(next, trimmedQuery)
+      : filterMeetups(next);
+    if (selectedId && !nextVisible.some((meetup) => meetup.id === selectedId)) {
+      setSelectedId(null);
+    }
+  }
+
+  function handleQueryChange(value: string) {
+    setQuery(value);
+    setPickedId(null);
+    setActiveIndex(-1);
+    if (value.trim() === "") {
+      setSearchMode("done");
+    } else {
+      // 검색어를 입력하는 순간부터 상세를 포함한 모든 모임을 숨긴다.
+      setSearchMode("typing");
+      setSelectedId(null);
+    }
+  }
+
+  // 추천 항목 클릭: 검색을 마치고 그 모임 하나만 가운데에 보여 준다.
+  function pickSuggestion(meetup: Meetup) {
+    setQuery(meetup.title);
+    setPickedId(meetup.id);
+    setSearchMode("done");
+    setActiveIndex(-1);
+  }
+
+  // Enter: 검색어에 맞는 모임 전체를 결과로 보여 준다.
+  function finishSearch() {
+    setPickedId(null);
+    setSearchMode("done");
+    setActiveIndex(-1);
+  }
+
+  function clearSearch() {
+    setQuery("");
+    setPickedId(null);
+    setSearchMode("done");
+    setActiveIndex(-1);
+  }
+
+  function handleSearchKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    // 한글 조합 중 Enter/방향키는 IME가 처리하도록 무시한다.
+    if (event.nativeEvent.isComposing) return;
+
+    if (event.key === "Escape") {
+      event.preventDefault();
+      clearSearch();
+      return;
+    }
+    if (!isTyping) {
+      if (event.key === "ArrowDown" && isSearching) {
+        // 검색을 마친 뒤 ↓를 누르면 추천 목록을 다시 연다.
+        event.preventDefault();
+        setSearchMode("typing");
+        setSelectedId(null);
+      }
+      return;
+    }
+    if (event.key === "ArrowDown" && suggestions.length > 0) {
+      event.preventDefault();
+      setActiveIndex((index) => (index + 1) % suggestions.length);
+    } else if (event.key === "ArrowUp" && suggestions.length > 0) {
+      event.preventDefault();
+      setActiveIndex((index) =>
+        index <= 0 ? suggestions.length - 1 : index - 1,
+      );
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      if (activeIndex >= 0 && suggestions[activeIndex]) {
+        pickSuggestion(suggestions[activeIndex]);
+      } else {
+        finishSearch();
+      }
+    }
+  }
+
+  // 상세가 열리면 제목으로 포커스를 옮겨, 모바일에서도 바로 보이게 한다.
+  useEffect(() => {
+    if (selected) {
+      detailHeadingRef.current?.focus();
+      detailHeadingRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }
+  }, [selected]);
+
+  const statusText = isSearching
+    ? `${filter} · "${trimmedQuery}" 검색 결과 · ${visibleMeetups.length}개`
+    : `${filter} · ${visibleMeetups.length}개`;
+
+  return (
+    <div className="page">
+      <header className="site-header">
+        <div className="site-brand">
+          <h1 className="site-title">모임한칸</h1>
+          <p className="site-subtitle">가까운 소모임을 한 칸에 모아 보세요.</p>
+        </div>
+
+        <div className="search">
+          <input
+            type="search"
+            className="search-input"
+            placeholder="모임 제목이나 분류 검색 (예: ㅈ, 러닝)"
+            aria-label="모임 검색"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={isTyping}
+            aria-controls="search-suggestions"
+            aria-activedescendant={
+              isTyping && activeIndex >= 0
+                ? `suggestion-${suggestions[activeIndex]?.id}`
+                : undefined
+            }
+            value={query}
+            onChange={(event) => handleQueryChange(event.target.value)}
+            onKeyDown={handleSearchKeyDown}
+            // 검색창 바깥을 누르면 검색을 마치고 결과 카드를 보여 준다.
+            onBlur={() => {
+              if (isTyping) finishSearch();
+            }}
+          />
+
+          {isTyping && (
+            <div className="search-panel">
+              <div className="search-panel-header">
+                <span>추천 모임</span>
+                <span className="search-count" role="status">
+                  {suggestions.length}개
+                </span>
+              </div>
+              {suggestions.length > 0 ? (
+                <ul
+                  id="search-suggestions"
+                  role="listbox"
+                  aria-label="추천 모임"
+                  className="search-list"
+                >
+                  {suggestions.map((meetup, index) => (
+                    <li
+                      key={meetup.id}
+                      id={`suggestion-${meetup.id}`}
+                      role="option"
+                      aria-selected={index === activeIndex}
+                      className={
+                        index === activeIndex
+                          ? "search-item search-item--active"
+                          : "search-item"
+                      }
+                      // 클릭 시 입력창 포커스가 먼저 빠지지 않도록 막는다.
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => pickSuggestion(meetup)}
+                    >
+                      <span
+                        className={`search-item-category search-item-category--${
+                          CATEGORY_CLASS[meetup.category] ?? "all"
+                        }`}
+                      >
+                        {meetup.category}
+                      </span>
+                      <span className="search-item-title">{meetup.title}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="search-empty">검색 결과가 없습니다</p>
+              )}
+              <p className="search-hint">
+                Enter 또는 바깥을 누르면 결과를 카드로 봅니다 · Esc 지우기
+              </p>
+            </div>
+          )}
+        </div>
+      </header>
+
+      <main className="content">
+        <section aria-labelledby="list-title">
+          <h2 id="list-title" className="section-title">
+            모임 목록
+          </h2>
+          <div className="filter-bar" role="group" aria-label="모임 분류">
+            {FILTERS.map((item) => (
+              <button
+                key={item}
+                type="button"
+                className={`filter-button filter-button--${
+                  CATEGORY_CLASS[item] ?? "all"
+                }`}
+                aria-pressed={filter === item}
+                onClick={() => handleFilterChange(item)}
+              >
+                {item}
+              </button>
+            ))}
+          </div>
+
+          {!isTyping && (
+            <>
+              <p className="list-status" role="status">
+                {statusText}
+              </p>
+              {visibleMeetups.length === 0 && (
+                <p className="card-empty">
+                  {isSearching
+                    ? "검색 결과가 없습니다."
+                    : "해당 분류의 모임이 없습니다."}
+                </p>
+              )}
+              <ul className="card-list">
+                {visibleMeetups.map((meetup) => {
+                  const isSelected = meetup.id === selectedId;
+                  // 분류를 골랐거나 검색을 마쳤을 때 분류 색으로 강조한다.
+                  const categoryClass =
+                    highlightCategory && CATEGORY_CLASS[meetup.category]
+                      ? ` card--${CATEGORY_CLASS[meetup.category]}`
+                      : "";
+                  return (
+                    <li
+                      key={meetup.id}
+                      className={`card${categoryClass}${
+                        isSelected ? " card--selected" : ""
+                      }`}
+                    >
+                      <span className="card-category">{meetup.category}</span>
+                      <h3 className="card-title">{meetup.title}</h3>
+                      <p className="card-meta">{meetup.schedule}</p>
+                      <button
+                        type="button"
+                        className="button button--primary"
+                        onClick={() => setSelectedId(meetup.id)}
+                        aria-pressed={isSelected}
+                      >
+                        {isSelected ? "보는 중" : "상세 보기"}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+        </section>
+
+        {!isTyping && (
+          <section className="detail" aria-live="polite">
+            {selected ? (
+              <div className="detail-panel">
+                <h2
+                  ref={detailHeadingRef}
+                  tabIndex={-1}
+                  className="detail-title"
+                >
+                  {selected.title}
+                </h2>
+                <dl className="detail-list">
+                  <div className="detail-row">
+                    <dt>일시</dt>
+                    <dd>{selected.schedule}</dd>
+                  </div>
+                  <div className="detail-row">
+                    <dt>장소</dt>
+                    <dd>{selected.place}</dd>
+                  </div>
+                  <div className="detail-row">
+                    <dt>소개</dt>
+                    <dd>{selected.description}</dd>
+                  </div>
+                  <div className="detail-row">
+                    <dt>준비물</dt>
+                    <dd>{selected.supplies.join(", ")}</dd>
+                  </div>
+                </dl>
+                <button
+                  type="button"
+                  className="button button--secondary"
+                  onClick={() => setSelectedId(null)}
+                >
+                  상세 닫기
+                </button>
+              </div>
+            ) : (
+              <p className="detail-empty">
+                모임 카드의 상세 보기 버튼을 눌러 자세한 정보를 확인하세요.
+              </p>
+            )}
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}
