@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+} from "react";
 
 type Meetup = {
   id: string;
@@ -39,6 +46,87 @@ const MEETUPS: Meetup[] = [
     place: "작은도서관",
     description: "읽고 있는 책을 소개하고 이야기하는 모임",
     supplies: ["읽고 있는 책"],
+  },
+  {
+    id: "meetup-climb-04",
+    title: "실내 클라이밍 입문",
+    category: "운동",
+    schedule: "수요일 19:30",
+    place: "도심 클라이밍장",
+    description: "처음 오는 사람도 함께 쉬운 코스부터 오르는 모임",
+    supplies: ["편한 운동복", "개인 초크"],
+  },
+  {
+    id: "meetup-badminton-05",
+    title: "퇴근 후 배드민턴",
+    category: "운동",
+    schedule: "화요일 20:00",
+    place: "구민체육관",
+    description: "실력과 상관없이 복식 게임을 즐기는 모임",
+    supplies: ["라켓", "실내화"],
+  },
+  {
+    id: "meetup-yoga-06",
+    title: "아침 요가",
+    category: "운동",
+    schedule: "일요일 07:30",
+    place: "강변 잔디광장",
+    description: "가벼운 스트레칭과 요가로 하루를 시작하는 모임",
+    supplies: ["요가 매트", "물"],
+  },
+  {
+    id: "meetup-english-07",
+    title: "영어 회화 스터디",
+    category: "스터디",
+    schedule: "목요일 19:00",
+    place: "역 앞 카페 2층",
+    description: "주제를 정해 영어로만 이야기해 보는 모임",
+    supplies: ["필기도구"],
+  },
+  {
+    id: "meetup-algo-08",
+    title: "알고리즘 문제 풀이",
+    category: "스터디",
+    schedule: "토요일 13:00",
+    place: "학습실 105호",
+    description: "매주 정한 문제를 풀고 풀이를 서로 설명하는 모임",
+    supplies: ["노트북"],
+  },
+  {
+    id: "meetup-cert-09",
+    title: "자격증 같이 준비하기",
+    category: "스터디",
+    schedule: "월요일 20:00",
+    place: "온라인 화상회의",
+    description: "목표 시험일까지 공부 계획을 세우고 서로 점검하는 모임",
+    supplies: ["교재", "이어폰"],
+  },
+  {
+    id: "meetup-photo-10",
+    title: "골목 사진 산책",
+    category: "취미",
+    schedule: "토요일 15:00",
+    place: "구도심 입구",
+    description: "동네 골목을 걸으며 사진을 찍고 서로 보여 주는 모임",
+    supplies: ["카메라 또는 휴대폰"],
+  },
+  {
+    id: "meetup-board-11",
+    title: "보드게임 한판",
+    category: "취미",
+    schedule: "금요일 20:00",
+    place: "보드게임 카페",
+    description: "처음 보는 게임도 규칙부터 함께 배우며 즐기는 모임",
+    supplies: ["없음"],
+  },
+  {
+    id: "meetup-cook-12",
+    title: "주말 홈쿠킹",
+    category: "취미",
+    schedule: "일요일 11:00",
+    place: "공유주방",
+    description: "간단한 요리를 함께 만들고 나눠 먹는 모임",
+    supplies: ["앞치마", "반찬통"],
   },
 ];
 
@@ -154,6 +242,338 @@ function searchMeetups(
   );
 }
 
+/* ===== 모임 랜덤뽑기 ===== */
+
+const DRAW_COUNTS = [1, 2, 3, 4] as const;
+const SPIN_MS = 1200; // 가챠 연출 시간
+const SPIN_MS_REDUCED = 300; // 움직임 줄이기 설정일 때
+const CAPSULE_COLORS = [
+  "#e5484d", "#2f6fed", "#2f9e44", "#f5a524", "#8e4ec6", "#e03157",
+];
+
+// 원본을 바꾸지 않고 섞은 새 배열을 돌려준다 (Fisher–Yates).
+function shuffle<T>(items: readonly T[]) {
+  const result = [...items];
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
+}
+
+type RandomDrawProps = {
+  favoriteIds: Set<string>;
+  onToggleFavorite: (id: string) => void;
+  onClose: () => void;
+};
+
+// 뽑기 창. 열려 있을 때만 렌더되므로, 닫으면 연출·결과·타이머가 모두 즉시 사라진다.
+function RandomDraw({
+  favoriteIds,
+  onToggleFavorite,
+  onClose,
+}: RandomDrawProps) {
+  const [scope, setScope] = useState<Filter>(ALL);
+  const [count, setCount] = useState<number>(1);
+  const [phase, setPhase] = useState<"idle" | "spinning" | "done">("idle");
+  const [results, setResults] = useState<Meetup[]>([]);
+  const timerRef = useRef<number | null>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  // 뽑기 결과 중 상세를 펼쳐 보는 모임
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const detailHeadingRef = useRef<HTMLHeadingElement>(null);
+  // 결과가 화면에 나와 있을 때만 상세를 보여 준다 (연출 중에는 숨김).
+  const detail =
+    phase === "done"
+      ? (results.find((meetup) => meetup.id === detailId) ?? null)
+      : null;
+
+  // 관심 모임이 모두 해제되면 '관심' 범위는 전체로 되돌린다.
+  const activeScope = scope === FAVORITE && favoriteIds.size === 0 ? ALL : scope;
+  const scopeOptions: readonly Filter[] =
+    favoriteIds.size > 0 ? [...FILTERS, FAVORITE] : FILTERS;
+  const pool = filterMeetups(activeScope, favoriteIds);
+  const notEnough = pool.length < count;
+  const isSpinning = phase === "spinning";
+
+  // 창이 열리면 제목으로 포커스, 닫히면(언마운트) 진행 중인 연출 타이머를 끊는다.
+  useEffect(() => {
+    titleRef.current?.focus();
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  // 상세를 펼치면 그 위치로 스크롤하고 제목에 포커스를 준다.
+  useEffect(() => {
+    if (detail) {
+      detailHeadingRef.current?.focus({ preventScroll: true });
+      detailHeadingRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      });
+    }
+  }, [detail]);
+
+  // Esc로 닫기
+  useEffect(() => {
+    function handleKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      }
+    }
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
+  function draw() {
+    if (notEnough || isSpinning) return;
+    // 결과는 누른 순간의 범위·개수로 미리 정한다 (중복 없음).
+    setResults(shuffle(pool).slice(0, count));
+    setDetailId(null); // 새로 뽑으면 이전 결과의 상세는 닫는다
+    setPhase("spinning");
+    const reduceMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    timerRef.current = window.setTimeout(
+      () => {
+        timerRef.current = null;
+        setPhase("done");
+      },
+      reduceMotion ? SPIN_MS_REDUCED : SPIN_MS,
+    );
+  }
+
+  let drawLabel = "뽑기!!";
+  if (isSpinning) drawLabel = "뽑는 중…";
+  else if (phase === "done") drawLabel = "다시 뽑기!!";
+
+  return (
+    <div
+      className="draw-backdrop"
+      // 창 바깥(어두운 배경)을 누르면 닫는다.
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        className="draw-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="draw-title"
+      >
+        <div className="draw-header">
+          <h2 id="draw-title" ref={titleRef} tabIndex={-1} className="draw-title">
+            모임 랜덤뽑기
+          </h2>
+          <button
+            type="button"
+            className="draw-close"
+            aria-label="뽑기 창 닫기"
+            onClick={onClose}
+          >
+            ×
+          </button>
+        </div>
+
+        <div className="draw-options">
+          <div className="draw-option">
+            <span className="draw-option-label" id="draw-scope-label">
+              범위
+            </span>
+            <div
+              className="filter-bar draw-option-buttons"
+              role="group"
+              aria-labelledby="draw-scope-label"
+            >
+              {scopeOptions.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  className={`filter-button filter-button--${
+                    CATEGORY_CLASS[item] ?? "all"
+                  }`}
+                  aria-pressed={activeScope === item}
+                  onClick={() => setScope(item)}
+                >
+                  {item}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="draw-option">
+            <span className="draw-option-label" id="draw-count-label">
+              개수
+            </span>
+            <div
+              className="filter-bar draw-option-buttons"
+              role="group"
+              aria-labelledby="draw-count-label"
+            >
+              {DRAW_COUNTS.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  className="filter-button"
+                  aria-pressed={count === item}
+                  onClick={() => setCount(item)}
+                >
+                  {item}개
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div
+          className={`gacha${isSpinning ? " gacha--spinning" : ""}`}
+          aria-hidden="true"
+        >
+          <div className="gacha-dome">
+            {CAPSULE_COLORS.map((color, index) => (
+              <span
+                key={color}
+                className="gacha-capsule"
+                style={
+                  { "--capsule-color": color, "--i": index } as CSSProperties
+                }
+              />
+            ))}
+          </div>
+          <div className="gacha-body">
+            <span className="gacha-handle" />
+            <span className="gacha-outlet" />
+          </div>
+        </div>
+
+        <button
+          type="button"
+          className="button button--primary draw-button"
+          // disabled 대신 aria-disabled: 연출 중에도 키보드 포커스가 버튼에 남게 한다.
+          // (눌러도 draw()가 바로 끝나므로 실제로는 비활성화와 같다)
+          aria-disabled={notEnough || isSpinning}
+          onClick={draw}
+        >
+          {drawLabel}
+        </button>
+        {notEnough && (
+          <p className="draw-notice">
+            {activeScope} 모임이 {pool.length}개뿐이라 {count}개를 뽑을 수
+            없어요.
+          </p>
+        )}
+
+        <div className="draw-results" aria-live="polite">
+          {isSpinning && <p className="draw-status">가챠가 돌아가는 중…</p>}
+          {phase === "done" && (
+            <ul className="draw-result-list">
+              {results.map((meetup, index) => {
+                const isFavorite = favoriteIds.has(meetup.id);
+                const categoryClass = CATEGORY_CLASS[meetup.category];
+                return (
+                  <li
+                    key={meetup.id}
+                    className={`card draw-result${
+                      categoryClass ? ` card--${categoryClass}` : ""
+                    }`}
+                    style={{ "--i": index } as CSSProperties}
+                  >
+                    <button
+                      type="button"
+                      className="favorite-button"
+                      aria-pressed={isFavorite}
+                      aria-label={
+                        isFavorite
+                          ? `${meetup.title} 관심 모임에서 빼기`
+                          : `${meetup.title} 관심 모임에 추가`
+                      }
+                      onClick={() => onToggleFavorite(meetup.id)}
+                    >
+                      <HeartIcon />
+                    </button>
+                    <span className="card-category">{meetup.category}</span>
+                    <h3 className="card-title">{meetup.title}</h3>
+                    <p className="card-meta">{meetup.schedule}</p>
+                    <button
+                      type="button"
+                      className="button button--primary"
+                      id={`draw-detail-button-${meetup.id}`}
+                      aria-pressed={meetup.id === detailId}
+                      onClick={() => setDetailId(meetup.id)}
+                    >
+                      {meetup.id === detailId ? "보는 중" : "상세 보기"}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
+        {/* 뽑기 결과의 상세: 창을 닫지 않고 결과 아래에 펼친다. */}
+        {detail && (
+          <div className="detail-panel draw-detail">
+            <h3
+              ref={detailHeadingRef}
+              tabIndex={-1}
+              className="detail-title"
+            >
+              {detail.title}
+            </h3>
+            <dl className="detail-list">
+              <div className="detail-row">
+                <dt>일시</dt>
+                <dd>{detail.schedule}</dd>
+              </div>
+              <div className="detail-row">
+                <dt>장소</dt>
+                <dd>{detail.place}</dd>
+              </div>
+              <div className="detail-row">
+                <dt>소개</dt>
+                <dd>{detail.description}</dd>
+              </div>
+              <div className="detail-row">
+                <dt>준비물</dt>
+                <dd>{detail.supplies.join(", ")}</dd>
+              </div>
+            </dl>
+            <button
+              type="button"
+              className="button button--secondary"
+              onClick={() => {
+                // 닫으면 포커스를 그 결과 카드의 상세 보기 버튼으로 돌려준다.
+                document
+                  .getElementById(`draw-detail-button-${detail.id}`)
+                  ?.focus();
+                setDetailId(null);
+              }}
+            >
+              상세 닫기
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function HeartIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="24"
+      height="24"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M12 20.5s-7.5-4.6-9.3-9.2C1.5 8.2 3.4 4.5 7 4.5c2.1 0 3.6 1.2 5 3 1.4-1.8 2.9-3 5-3 3.6 0 5.5 3.7 4.3 6.8-1.8 4.6-9.3 9.2-9.3 9.2z" />
+    </svg>
+  );
+}
+
 export default function Home() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>(ALL);
@@ -168,6 +588,11 @@ export default function Home() {
     () => new Set(),
   );
   const detailHeadingRef = useRef<HTMLHeadingElement>(null);
+  // 랜덤뽑기 창이 열려 있으면 홈 화면 전체를 비활성화(inert)한다.
+  const [drawOpen, setDrawOpen] = useState(false);
+  const drawButtonRef = useRef<HTMLButtonElement>(null);
+  // 창을 닫으면 inert가 풀린 뒤 뽑기 버튼으로 포커스를 돌려준다 (처음 렌더 때는 하지 않음).
+  const restoreDrawFocusRef = useRef(false);
 
   const trimmedQuery = query.trim(); // 앞뒤 공백은 무시
   const isSearching = trimmedQuery !== "";
@@ -307,6 +732,19 @@ export default function Home() {
     }
   }
 
+  const closeDraw = useCallback(() => {
+    restoreDrawFocusRef.current = true;
+    setDrawOpen(false);
+  }, []);
+
+  // 창이 닫혀 inert가 풀린 뒤에 뽑기 버튼으로 포커스를 돌려준다.
+  useEffect(() => {
+    if (!drawOpen && restoreDrawFocusRef.current) {
+      restoreDrawFocusRef.current = false;
+      drawButtonRef.current?.focus();
+    }
+  }, [drawOpen]);
+
   // 상세가 열리면 제목으로 포커스를 옮겨, 모바일에서도 바로 보이게 한다.
   useEffect(() => {
     if (selected) {
@@ -323,7 +761,8 @@ export default function Home() {
     : `${filter} · ${visibleMeetups.length}개`;
 
   return (
-    <div className="page">
+    <>
+    <div className="page" inert={drawOpen}>
       <header className="site-header">
         <div className="site-brand">
           <h1 className="site-title">모임한칸</h1>
@@ -404,6 +843,18 @@ export default function Home() {
             </div>
           )}
         </div>
+
+        <div className="site-actions">
+          <button
+            ref={drawButtonRef}
+            type="button"
+            className="draw-open-button"
+            aria-haspopup="dialog"
+            onClick={() => setDrawOpen(true)}
+          >
+            모임 랜덤뽑기
+          </button>
+        </div>
       </header>
 
       <main className="content">
@@ -466,15 +917,7 @@ export default function Home() {
                         }
                         onClick={() => toggleFavorite(meetup.id)}
                       >
-                        <svg
-                          viewBox="0 0 24 24"
-                          width="24"
-                          height="24"
-                          aria-hidden="true"
-                          focusable="false"
-                        >
-                          <path d="M12 20.5s-7.5-4.6-9.3-9.2C1.5 8.2 3.4 4.5 7 4.5c2.1 0 3.6 1.2 5 3 1.4-1.8 2.9-3 5-3 3.6 0 5.5 3.7 4.3 6.8-1.8 4.6-9.3 9.2-9.3 9.2z" />
-                        </svg>
+                        <HeartIcon />
                       </button>
                       <span className="card-category">{meetup.category}</span>
                       <h3 className="card-title">{meetup.title}</h3>
@@ -541,5 +984,14 @@ export default function Home() {
         )}
       </main>
     </div>
+
+    {drawOpen && (
+      <RandomDraw
+        favoriteIds={favoriteIds}
+        onToggleFavorite={toggleFavorite}
+        onClose={closeDraw}
+      />
+    )}
+    </>
   );
 }

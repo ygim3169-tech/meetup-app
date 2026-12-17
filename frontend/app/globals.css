@@ -565,3 +565,307 @@ ul {
     width: 100%;
   }
 }
+
+/* ===== 모임 랜덤뽑기 ===== */
+/* 헤더 오른쪽 빈칸에 뽑기 버튼 */
+.site-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.draw-open-button {
+  min-height: 44px;
+  padding: 10px 18px;
+  font: inherit;
+  font-weight: 700;
+  color: #ffffff;
+  background: linear-gradient(135deg, var(--favorite), #f5a524);
+  border: none;
+  border-radius: 999px;
+  box-shadow: 0 4px 12px rgba(224, 49, 87, 0.3);
+  cursor: pointer;
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+
+.draw-open-button:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(224, 49, 87, 0.4);
+}
+
+.draw-open-button:focus-visible {
+  outline: 3px solid var(--favorite);
+  outline-offset: 2px;
+}
+
+@media (max-width: 720px) {
+  .site-actions,
+  .draw-open-button {
+    width: 100%;
+  }
+}
+
+/* 뽑기 창이 뜨면 뒤 홈 화면을 흐린 검정으로 덮는다 */
+.draw-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 40px 16px;
+  overflow-y: auto;
+  background: rgba(0, 0, 0, 0.55);
+  animation: draw-fade-in 0.2s ease-out;
+}
+
+.draw-dialog {
+  width: 100%;
+  max-width: 640px;
+  padding: 24px;
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.35);
+  animation: draw-pop-in 0.2s ease-out;
+}
+
+.draw-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.draw-title {
+  font-size: 1.3rem;
+  font-weight: 800;
+}
+
+.draw-title:focus {
+  outline: none;
+}
+
+.draw-close {
+  width: 40px;
+  height: 40px;
+  font-size: 1.6rem;
+  line-height: 1;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.draw-close:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.draw-close:focus-visible {
+  outline: 3px solid var(--primary);
+}
+
+.draw-options {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.draw-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.draw-option-label {
+  flex-shrink: 0;
+  width: 36px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.draw-option-buttons {
+  margin-bottom: 0;
+}
+
+/* 가챠 기계 */
+.gacha {
+  position: relative;
+  width: 160px;
+  margin: 24px auto 16px;
+}
+
+.gacha-dome {
+  position: relative;
+  width: 160px;
+  height: 140px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--primary) 10%, var(--surface));
+  border: 4px solid var(--text);
+  border-radius: 80px 80px 12px 12px;
+}
+
+.gacha-capsule {
+  position: absolute;
+  bottom: 8px;
+  left: calc(10px + var(--i) * 22px);
+  width: 30px;
+  height: 30px;
+  background: linear-gradient(
+    to bottom,
+    var(--capsule-color) 50%,
+    #ffffff 50%
+  );
+  border: 2px solid var(--text);
+  border-radius: 50%;
+}
+
+.gacha-capsule:nth-child(even) {
+  bottom: 36px;
+}
+
+.gacha-body {
+  position: relative;
+  height: 70px;
+  background: var(--favorite);
+  border: 4px solid var(--text);
+  border-top: none;
+  border-radius: 0 0 12px 12px;
+}
+
+.gacha-handle {
+  position: absolute;
+  top: 14px;
+  left: 20px;
+  width: 36px;
+  height: 36px;
+  background: var(--surface);
+  border: 3px solid var(--text);
+  border-radius: 50%;
+}
+
+.gacha-handle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  right: 3px;
+  height: 6px;
+  margin-top: -3px;
+  background: var(--text);
+  border-radius: 3px;
+}
+
+.gacha-outlet {
+  position: absolute;
+  top: 18px;
+  right: 22px;
+  width: 44px;
+  height: 30px;
+  background: var(--text);
+  border-radius: 6px;
+}
+
+/* 돌아가는 중: 기계가 흔들리고 손잡이가 돌며 캡슐이 튄다 */
+.gacha--spinning .gacha-dome {
+  animation: gacha-shake 0.3s ease-in-out infinite;
+}
+
+.gacha--spinning .gacha-handle {
+  animation: gacha-turn 0.6s linear infinite;
+}
+
+.gacha--spinning .gacha-capsule {
+  animation: gacha-bounce 0.4s ease-in-out infinite alternate;
+  animation-delay: calc(var(--i) * -0.07s);
+}
+
+.draw-button {
+  display: block;
+  width: 100%;
+  font-size: 1.1rem;
+}
+
+/* 뽑을 수 없을 때·연출 중: 희미하게 비활성화 */
+.draw-button[aria-disabled="true"],
+.draw-button[aria-disabled="true"]:hover {
+  background: var(--primary);
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.draw-notice {
+  margin-top: 8px;
+  font-size: 0.9rem;
+  color: var(--favorite);
+  text-align: center;
+}
+
+.draw-results {
+  margin-top: 16px;
+}
+
+.draw-status {
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.draw-result-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+/* 결과 카드는 캡슐이 열리듯 차례로 튀어나온다 */
+.draw-result {
+  animation: capsule-pop 0.35s ease-out backwards;
+  animation-delay: calc(var(--i) * 0.12s);
+}
+
+@keyframes draw-fade-in {
+  from { opacity: 0; }
+}
+
+@keyframes draw-pop-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.98); }
+}
+
+@keyframes gacha-shake {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-3deg); }
+  75% { transform: rotate(3deg); }
+}
+
+@keyframes gacha-turn {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes gacha-bounce {
+  to { transform: translateY(-36px) rotate(160deg); }
+}
+
+@keyframes capsule-pop {
+  from { opacity: 0; transform: scale(0.6) translateY(16px); }
+  70% { opacity: 1; transform: scale(1.04); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .draw-backdrop,
+  .draw-dialog,
+  .draw-result,
+  .gacha--spinning .gacha-dome,
+  .gacha--spinning .gacha-handle,
+  .gacha--spinning .gacha-capsule {
+    animation: none;
+  }
+}
+
+/* 뽑기 창 안에서 결과 아래에 펼치는 상세 */
+.draw-detail {
+  margin-top: 16px;
+  animation: draw-pop-in 0.2s ease-out;
+}
+
+.draw-detail .detail-title:focus {
+  outline: none;
+}
