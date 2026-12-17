@@ -43,20 +43,24 @@ const MEETUPS: Meetup[] = [
 ];
 
 const ALL = "전체";
+const FAVORITE = "관심";
 const FILTERS = [ALL, "운동", "스터디", "취미"] as const;
-type Filter = (typeof FILTERS)[number];
+type Filter = (typeof FILTERS)[number] | typeof FAVORITE;
 
 // 분류별 강조 색상을 CSS 클래스 이름으로 연결한다.
 const CATEGORY_CLASS: Record<string, string> = {
   운동: "exercise",
   스터디: "study",
   취미: "hobby",
+  관심: "favorite",
 };
 
-function filterMeetups(filter: Filter) {
-  return filter === ALL
-    ? MEETUPS
-    : MEETUPS.filter((meetup) => meetup.category === filter);
+function filterMeetups(filter: Filter, favoriteIds: Set<string>) {
+  if (filter === ALL) return MEETUPS;
+  if (filter === FAVORITE) {
+    return MEETUPS.filter((meetup) => favoriteIds.has(meetup.id));
+  }
+  return MEETUPS.filter((meetup) => meetup.category === filter);
 }
 
 /* ===== 검색 (초성 포함) ===== */
@@ -139,8 +143,12 @@ function textMatches(text: string, query: string) {
 }
 
 // 원본 MEETUPS는 바꾸지 않고, 분류와 검색어를 모두 만족하는 모임만 새 배열로 계산한다.
-function searchMeetups(filter: Filter, query: string) {
-  return filterMeetups(filter).filter(
+function searchMeetups(
+  filter: Filter,
+  query: string,
+  favoriteIds: Set<string>,
+) {
+  return filterMeetups(filter, favoriteIds).filter(
     (meetup) =>
       textMatches(meetup.title, query) || textMatches(meetup.category, query),
   );
@@ -155,18 +163,28 @@ export default function Home() {
   // 추천 목록에서 클릭한 모임 (그 모임 하나만 결과로 보여 준다)
   const [pickedId, setPickedId] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(-1);
+  // 관심 모임 id 목록 (새로고침하면 초기화된다)
+  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const detailHeadingRef = useRef<HTMLHeadingElement>(null);
 
   const trimmedQuery = query.trim(); // 앞뒤 공백은 무시
   const isSearching = trimmedQuery !== "";
   const isTyping = isSearching && searchMode === "typing";
 
-  const suggestions = isSearching ? searchMeetups(filter, trimmedQuery) : [];
+  const suggestions = isSearching
+    ? searchMeetups(filter, trimmedQuery, favoriteIds)
+    : [];
+
+  // 관심 모임이 하나라도 있을 때만 '관심' 분류 버튼을 보여 준다.
+  const filterOptions: readonly Filter[] =
+    favoriteIds.size > 0 ? [...FILTERS, FAVORITE] : FILTERS;
 
   // 화면에 보일 모임: 검색어가 없으면 현재 분류 전체, 검색을 마쳤으면 검색 결과
   let visibleMeetups: Meetup[];
   if (!isSearching) {
-    visibleMeetups = filterMeetups(filter);
+    visibleMeetups = filterMeetups(filter, favoriteIds);
   } else if (isTyping) {
     visibleMeetups = []; // 입력 중에는 카드와 상세를 모두 숨긴다
   } else if (pickedId) {
@@ -188,10 +206,33 @@ export default function Home() {
     setActiveIndex(-1);
     // 분류를 바꿨을 때 보고 있던 모임이 목록에서 사라지면 상세도 닫는다.
     const nextVisible = isSearching
-      ? searchMeetups(next, trimmedQuery)
-      : filterMeetups(next);
+      ? searchMeetups(next, trimmedQuery, favoriteIds)
+      : filterMeetups(next, favoriteIds);
     if (selectedId && !nextVisible.some((meetup) => meetup.id === selectedId)) {
       setSelectedId(null);
+    }
+  }
+
+  // 하트 버튼: 관심 모임에 넣거나 뺀다.
+  // 추가할 때는 상세·분류·검색 상태를 건드리지 않고 관심 목록만 바꾼다.
+  function toggleFavorite(id: string) {
+    const next = new Set(favoriteIds);
+    const removing = next.has(id);
+    if (removing) {
+      next.delete(id);
+    } else {
+      next.add(id);
+    }
+    setFavoriteIds(next);
+
+    // 관심 탭에서 해제하면 그 카드가 목록에서 사라지므로 화면을 정리한다.
+    if (removing && filter === FAVORITE) {
+      if (selectedId === id) setSelectedId(null);
+      if (next.size === 0) {
+        // '관심' 버튼이 사라지므로 전체 분류로 돌아간다.
+        setFilter(ALL);
+        setPickedId(null);
+      }
     }
   }
 
@@ -371,7 +412,7 @@ export default function Home() {
             모임 목록
           </h2>
           <div className="filter-bar" role="group" aria-label="모임 분류">
-            {FILTERS.map((item) => (
+            {filterOptions.map((item) => (
               <button
                 key={item}
                 type="button"
@@ -401,6 +442,7 @@ export default function Home() {
               <ul className="card-list">
                 {visibleMeetups.map((meetup) => {
                   const isSelected = meetup.id === selectedId;
+                  const isFavorite = favoriteIds.has(meetup.id);
                   // 분류를 골랐거나 검색을 마쳤을 때 분류 색으로 강조한다.
                   const categoryClass =
                     highlightCategory && CATEGORY_CLASS[meetup.category]
@@ -413,6 +455,27 @@ export default function Home() {
                         isSelected ? " card--selected" : ""
                       }`}
                     >
+                      <button
+                        type="button"
+                        className="favorite-button"
+                        aria-pressed={isFavorite}
+                        aria-label={
+                          isFavorite
+                            ? `${meetup.title} 관심 모임에서 빼기`
+                            : `${meetup.title} 관심 모임에 추가`
+                        }
+                        onClick={() => toggleFavorite(meetup.id)}
+                      >
+                        <svg
+                          viewBox="0 0 24 24"
+                          width="24"
+                          height="24"
+                          aria-hidden="true"
+                          focusable="false"
+                        >
+                          <path d="M12 20.5s-7.5-4.6-9.3-9.2C1.5 8.2 3.4 4.5 7 4.5c2.1 0 3.6 1.2 5 3 1.4-1.8 2.9-3 5-3 3.6 0 5.5 3.7 4.3 6.8-1.8 4.6-9.3 9.2-9.3 9.2z" />
+                        </svg>
+                      </button>
                       <span className="card-category">{meetup.category}</span>
                       <h3 className="card-title">{meetup.title}</h3>
                       <p className="card-meta">{meetup.schedule}</p>
